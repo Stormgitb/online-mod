@@ -10,6 +10,7 @@
 //29.12.2026 - fix9: automatic per-film selection of the balancer with the highest detected quality
 //29.12.2026 - fix10: disable CDNMovies, Kinobase and RedHeadSound (Cloudflare block / redesigned sites)
 //29.12.2026 - fix11: disable Lumex (API timeout) and Alloha (requires private token); release online mode stable-v0.1
+//29.12.2026 - HLS resilience: two cors.red attempts, 20s each, 45s overall timeout
 
 (function () {
     'use strict';
@@ -10338,13 +10339,30 @@
           return list;
         };
 
+        var proxyAttempt = 0;
+        var proxyFailures = [];
+
         var tryProxy = function tryProxy(directReason) {
           if (finished) return;
+          proxyAttempt++;
           var proxyNetwork = new Lampa.Reguest();
+          var prefix = directReason ? directReason + ' / ' : '';
+
+          var rememberFailure = function rememberFailure(message) {
+            if (finished) return;
+            proxyFailures.push('попытка ' + proxyAttempt + ': ' + message);
+            if (proxyAttempt < 2) {
+              setTimeout(function () {
+                tryProxy(directReason);
+              }, 400);
+            } else {
+              fail(prefix + 'cors.red: ' + proxyFailures.join('; '));
+            }
+          };
 
           try {
             var proxyUrl = CDN_HLS_PROXY + masterUrl;
-            proxyNetwork.timeout(10000);
+            proxyNetwork.timeout(20000);
             proxyNetwork["native"](proxyUrl, function (response) {
               var text = typeof response === 'string' ? response : '';
               var variants = parseHlsMaster(text, masterUrl);
@@ -10360,25 +10378,25 @@
                   proxied: true
                 }]);
               } else {
-                fail((directReason ? directReason + ' / ' : '') + 'cors.red: не HLS (' + String(text).replace(/\s+/g, ' ').slice(0, 80) + ')');
+                rememberFailure('не HLS (' + String(text).replace(/\s+/g, ' ').slice(0, 80) + ')');
               }
             }, function (a, c) {
               var status = a && a.status ? 'HTTP ' + a.status : 'нет ответа';
               var statusText = a && a.statusText ? ' ' + a.statusText : '';
-              fail((directReason ? directReason + ' / ' : '') + 'cors.red: ' + status + statusText);
+              rememberFailure(status + statusText);
             }, false, {
               headers: headers,
               dataType: 'text'
             });
           } catch (e) {
-            fail((directReason ? directReason + ' / ' : '') + 'cors.red: ' + String(e && e.message || e));
+            rememberFailure(String(e && e.message || e));
           }
         };
 
         timer = setTimeout(function () {
-          if (!sources.__hlsError) sources.__hlsError = 'таймаут 20 с';
+          if (!sources.__hlsError) sources.__hlsError = 'таймаут 45 с';
           finish([]);
-        }, 20000);
+        }, 45000);
 
         try {
           var directNetwork = new Lampa.Reguest();
