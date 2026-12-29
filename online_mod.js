@@ -9,7 +9,7 @@
 //29.12.2026 - fix8: enable test sources Lumex, Kinobase, CDNMovies, RedHeadSound and Alloha
 //29.12.2026 - fix9: automatic per-film selection of the balancer with the highest detected quality
 //29.12.2026 - fix10: disable CDNMovies, Kinobase and RedHeadSound (Cloudflare block / redesigned sites)
-//29.12.2026 - fix11: disable Lumex (API timeout) and Alloha (requires private token); prepare online-mode-stable-v0.1
+//29.12.2026 - fix11: disable Lumex (API timeout) and Alloha (requires private token); release online mode stable-v0.1
 
 (function () {
     'use strict';
@@ -16264,7 +16264,7 @@
       };
     }
 
-    var mod_version = 'online-mode-stable-v0.1';
+    var mod_version = 'stable-v0.1';
     var isMSX = !!(window.TVXHost || window.TVXManager);
     var isTizen = navigator.userAgent.toLowerCase().indexOf('tizen') !== -1;
     var isIFrame = window.parent !== window;
@@ -16444,11 +16444,11 @@
           zh: '在线的'
         },
         online_mod_title_full: {
-          ru: 'Онлайн Мод',
-          uk: 'Онлайн Мод',
-          be: 'Анлайн Мод',
-          en: 'Online Mod',
-          zh: '在线的 Mod'
+          ru: 'online mode',
+          uk: 'online mode',
+          be: 'online mode',
+          en: 'online mode',
+          zh: 'online mode'
         },
         online_mod_use_stream_proxy: {
           ru: 'Проксировать видеопоток (Укр)',
@@ -16923,7 +16923,7 @@
       var manifest = {
         type: 'video',
         version: mod_version,
-        name: 'online-mode-stable-v0.1',
+        name: 'online mode',
         description: Lampa.Lang.translate('online_mod_watch'),
         component: 'online_mod',
         onContextMenu: function onContextMenu(object) {
@@ -17131,4 +17131,4 @@
 
 })();
 
-// online-mode-stable-v0.1
+// online mode | version: stable-v0.1
