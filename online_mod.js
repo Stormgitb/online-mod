@@ -8,6 +8,7 @@
 //29.12.2026 - fix7: request HLS master as plain text (dataType text) to avoid Lampa parsererror
 //29.12.2026 - fix8: enable test sources Lumex, Kinobase, CDNMovies, RedHeadSound and Alloha
 //29.12.2026 - fix9: automatic per-film selection of the balancer with the highest detected quality
+//29.12.2026 - fix10: disable CDNMovies, Kinobase and RedHeadSound (Cloudflare block / redesigned sites)
 
 (function () {
     'use strict';
@@ -14394,7 +14395,7 @@
       search: true,
       kp: false,
       imdb: false,
-      disabled: false
+      disabled: true
     }, {
       name: 'collaps',
       title: 'Collaps',
@@ -14423,7 +14424,7 @@
       search: false,
       kp: true,
       imdb: true,
-      disabled: false
+      disabled: true
     }, {
       name: 'filmix',
       title: 'Filmix',
@@ -14495,7 +14496,7 @@
       search: true,
       kp: false,
       imdb: true,
-      disabled: false
+      disabled: true
     }, {
       name: 'redheadsound-dash',
       title: 'RedHeadSound (DASH)',
@@ -16268,7 +16269,7 @@
       };
     }
 
-    var mod_version = '06.12.2026-fix9';
+    var mod_version = '06.12.2026-fix10';
     var isMSX = !!(window.TVXHost || window.TVXManager);
     var isTizen = navigator.userAgent.toLowerCase().indexOf('tizen') !== -1;
     var isIFrame = window.parent !== window;
