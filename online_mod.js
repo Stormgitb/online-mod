@@ -6,6 +6,7 @@
 //29.12.2026 - fix5: load HLS manifests/segments through cors.red when direct master request is blocked
 //29.12.2026 - fix6: use a fresh network object for cors.red and report HLS proxy failures explicitly
 //29.12.2026 - fix7: request HLS master as plain text (dataType text) to avoid Lampa parsererror
+//29.12.2026 - fix8: enable test sources Lumex, Kinobase, CDNMovies, RedHeadSound and Alloha
 
 (function () {
     'use strict';
@@ -14365,7 +14366,7 @@
       search: false,
       kp: false,
       imdb: true,
-      disabled: true
+      disabled: false
     }, {
       name: 'lumex2',
       title: 'Lumex (Ads)',
@@ -14392,7 +14393,7 @@
       search: true,
       kp: false,
       imdb: false,
-      disabled: true
+      disabled: false
     }, {
       name: 'collaps',
       title: 'Collaps',
@@ -14421,7 +14422,7 @@
       search: false,
       kp: true,
       imdb: true,
-      disabled: true
+      disabled: false
     }, {
       name: 'filmix',
       title: 'Filmix',
@@ -14493,7 +14494,7 @@
       search: true,
       kp: false,
       imdb: true,
-      disabled: true
+      disabled: false
     }, {
       name: 'redheadsound-dash',
       title: 'RedHeadSound (DASH)',
@@ -14558,7 +14559,7 @@
       search: false,
       kp: true,
       imdb: true,
-      disabled: true
+      disabled: false
     }, {
       name: 'kinopub',
       title: 'KinoPub',
@@ -15881,7 +15882,7 @@
       };
     }
 
-    var mod_version = '06.12.2026-fix7';
+    var mod_version = '06.12.2026-fix8';
     var isMSX = !!(window.TVXHost || window.TVXManager);
     var isTizen = navigator.userAgent.toLowerCase().indexOf('tizen') !== -1;
     var isIFrame = window.parent !== window;
