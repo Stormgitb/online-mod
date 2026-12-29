@@ -9,6 +9,7 @@
 //29.12.2026 - fix8: enable test sources Lumex, Kinobase, CDNMovies, RedHeadSound and Alloha
 //29.12.2026 - fix9: automatic per-film selection of the balancer with the highest detected quality
 //29.12.2026 - fix10: disable CDNMovies, Kinobase and RedHeadSound (Cloudflare block / redesigned sites)
+//29.12.2026 - fix11: disable Lumex (API timeout) and Alloha (requires private token); prepare stable v0.1
 
 (function () {
     'use strict';
@@ -14368,7 +14369,7 @@
       search: false,
       kp: false,
       imdb: true,
-      disabled: false
+      disabled: true
     }, {
       name: 'lumex2',
       title: 'Lumex (Ads)',
@@ -14561,7 +14562,7 @@
       search: false,
       kp: true,
       imdb: true,
-      disabled: false
+      disabled: true
     }, {
       name: 'kinopub',
       title: 'KinoPub',
@@ -15189,14 +15190,8 @@
         cdnvideohub: { max: 2160, priority: 100 },
         filmix: { max: 2160, priority: 95 },
         fanserials: { max: 2160, priority: 90 },
-        kinopub: { max: 2160, priority: 85 },
         rezka2: { max: 1080, priority: 80 },
         kodik: { max: 1080, priority: 78 },
-        lumex: { max: 1080, priority: 70 },
-        kinobase: { max: 1080, priority: 65 },
-        redheadsound: { max: 1080, priority: 60 },
-        cdnmovies: { max: 1080, priority: 55 },
-        alloha: { max: 1080, priority: 50 },
         anilibria2: { max: 1080, priority: 45 }
       };
 
@@ -16269,7 +16264,7 @@
       };
     }
 
-    var mod_version = '06.12.2026-fix10';
+    var mod_version = '06.12.2026-stable-v0.1';
     var isMSX = !!(window.TVXHost || window.TVXManager);
     var isTizen = navigator.userAgent.toLowerCase().indexOf('tizen') !== -1;
     var isIFrame = window.parent !== window;
@@ -17135,3 +17130,5 @@
     startPlugin();
 
 })();
+
+// online-mod-stable-v0.1
