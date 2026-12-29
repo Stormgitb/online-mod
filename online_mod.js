@@ -2,6 +2,7 @@
 //29.12.2026 - CDNVideoHub compatibility fix: HLS playback + required Origin/Referer headers
 //29.12.2026 - fix2: detailed CDNVideoHub errors + fallback request without custom headers
 //29.12.2026 - fix3: GitHub Pages postMessage relay for browsers whose Origin is rejected by CDNVideoHub
+//29.12.2026 - fix4: prefer native HLS playback because the media CDN sends no CORS headers for hls.js
 
 (function () {
     'use strict';
@@ -10681,6 +10682,7 @@
                 url: component.getDefaultQuality(element.qualitys, element.stream),
                 quality: component.renameQualityMap(element.qualitys),
                 timeline: element.timeline,
+                hls_type: 'native',
                 title: element.season ? element.title : select_title + (element.title == select_title ? '' : ' / ' + element.title)
               };
               Lampa.Player.play(first);
@@ -10703,6 +10705,7 @@
                         });
                       },
                       timeline: elem.timeline,
+                      hls_type: 'native',
                       title: elem.title
                     };
                     playlist.push(cell);
@@ -15797,7 +15800,7 @@
       };
     }
 
-    var mod_version = '06.12.2026-fix3';
+    var mod_version = '06.12.2026-fix4';
     var isMSX = !!(window.TVXHost || window.TVXManager);
     var isTizen = navigator.userAgent.toLowerCase().indexOf('tizen') !== -1;
     var isIFrame = window.parent !== window;
