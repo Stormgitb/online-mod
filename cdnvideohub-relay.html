@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CDNVideoHub API relay for Online Mod</title>
+</head>
+<body>
+<script>
+(function () {
+  'use strict';
+
+  // This page is served from https://stormgitb.github.io, an Origin accepted
+  // by the CDNVideoHub player API. Lampa (lampa.mx) embeds it as a hidden iframe.
+  var API_PREFIX = 'https://plapi.cdnvideohub.com/api/v1/player/sv/';
+  var CHANNEL = 'lampa-cdnvideohub-relay';
+
+  function reply(message) {
+    message.source = 'cdnvideohub-relay';
+    if (window.parent && window.parent !== window) {
+      window.parent.postMessage(message, '*');
+    }
+  }
+
+  window.addEventListener('message', function (event) {
+    var request = event.data;
+    if (!request || request.source !== CHANNEL || !request.id || !request.url) return;
+
+    // Public relay: only the CDNVideoHub player API may be requested through it.
+    if (typeof request.url !== 'string' || request.url.indexOf(API_PREFIX) !== 0) {
+      reply({ id: request.id, ok: false, status: 0, body: '', error: 'URL is not allowed' });
+      return;
+    }
+
+    fetch(request.url, { method: 'GET', mode: 'cors', credentials: 'omit', cache: 'no-store' })
+      .then(function (response) {
+        return response.text().then(function (body) {
+          reply({ id: request.id, ok: response.ok, status: response.status, body: body, error: '' });
+        });
+      })
+      .catch(function (error) {
+        reply({ id: request.id, ok: false, status: 0, body: '', error: String(error && error.message || error) });
+      });
+  });
+
+  reply({ type: 'ready' });
+})();
+</script>
+</body>
+</html>
