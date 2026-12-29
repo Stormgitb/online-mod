@@ -4,6 +4,7 @@
 //29.12.2026 - fix3: GitHub Pages postMessage relay for browsers whose Origin is rejected by CDNVideoHub
 //29.12.2026 - fix4: prefer native HLS playback because the media CDN sends no CORS headers for hls.js
 //29.12.2026 - fix5: load HLS manifests/segments through cors.red when direct master request is blocked
+//29.12.2026 - fix6: use a fresh network object for cors.red and report HLS proxy failures explicitly
 
 (function () {
     'use strict';
@@ -10309,13 +10310,19 @@
 
         var finished = false;
         var timer = null;
-        var hlsNetwork = new Lampa.Reguest();
+        sources.__hlsError = '';
 
         var finish = function finish(list) {
           if (finished) return;
           finished = true;
           if (timer) clearTimeout(timer);
           done(list || []);
+        };
+
+        var fail = function fail(message) {
+          if (finished) return;
+          sources.__hlsError = message;
+          finish([]);
         };
 
         var markProxied = function markProxied(list) {
@@ -10326,18 +10333,21 @@
           return list;
         };
 
-        var tryProxy = function tryProxy() {
+        var tryProxy = function tryProxy(directReason) {
           if (finished) return;
+          var proxyNetwork = new Lampa.Reguest();
 
           try {
             var proxyUrl = CDN_HLS_PROXY + masterUrl;
-            hlsNetwork.timeout(10000);
-            hlsNetwork["native"](proxyUrl, function (response) {
+            proxyNetwork.timeout(10000);
+            proxyNetwork["native"](proxyUrl, function (response) {
               var text = typeof response === 'string' ? response : '';
               var variants = parseHlsMaster(text, masterUrl);
               if (variants.length) {
+                sources.__hlsError = '';
                 finish(markProxied(variants));
               } else if (text.indexOf('#EXTM3U') === 0) {
+                sources.__hlsError = '';
                 finish([{
                   label: 'HLS',
                   quality: NaN,
@@ -10345,34 +10355,40 @@
                   proxied: true
                 }]);
               } else {
-                finish([]);
+                fail((directReason ? directReason + ' / ' : '') + 'cors.red: не HLS (' + String(text).replace(/\s+/g, ' ').slice(0, 80) + ')');
               }
-            }, function () {
-              finish([]);
+            }, function (a, c) {
+              var status = a && a.status ? 'HTTP ' + a.status : 'нет ответа';
+              var statusText = a && a.statusText ? ' ' + a.statusText : '';
+              fail((directReason ? directReason + ' / ' : '') + 'cors.red: ' + status + statusText);
             }, false, {
               headers: headers
             });
           } catch (e) {
-            finish([]);
+            fail((directReason ? directReason + ' / ' : '') + 'cors.red: ' + String(e && e.message || e));
           }
         };
 
         timer = setTimeout(function () {
+          if (!sources.__hlsError) sources.__hlsError = 'таймаут 20 с';
           finish([]);
         }, 20000);
 
         try {
-          hlsNetwork.timeout(6000);
-          hlsNetwork["native"](masterUrl, function (response) {
+          var directNetwork = new Lampa.Reguest();
+          directNetwork.timeout(6000);
+          directNetwork["native"](masterUrl, function (response) {
             var variants = parseHlsMaster(typeof response === 'string' ? response : '', masterUrl);
-            if (variants.length) finish(variants); else tryProxy();
-          }, function () {
-            tryProxy();
+            if (variants.length) finish(variants); else tryProxy('');
+          }, function (a, c) {
+            var status = a && a.status ? 'HTTP ' + a.status : 'нет ответа';
+            var statusText = a && a.statusText ? ' ' + a.statusText : '';
+            tryProxy('прямой master: ' + status + statusText);
           }, false, {
             headers: headers
           });
         } catch (e) {
-          tryProxy();
+          tryProxy('прямой master: ' + String(e && e.message || e));
         }
       }
 
@@ -10635,6 +10651,10 @@
                   }
 
                   if (file) {
+                    if (!corsProxied && relayJson.sources.__hlsError) {
+                      error('CDNVideoHub HLS: ' + relayJson.sources.__hlsError);
+                      return;
+                    }
                     element.stream = file;
                     element.qualitys = quality;
                     element.corsProxied = corsProxied;
@@ -10686,6 +10706,10 @@
               }
 
               if (file) {
+                if (!corsProxied && json.sources.__hlsError) {
+                  error('CDNVideoHub HLS: ' + json.sources.__hlsError);
+                  return;
+                }
                 element.stream = file;
                 element.qualitys = quality;
                 element.corsProxied = corsProxied;
@@ -15854,7 +15878,7 @@
       };
     }
 
-    var mod_version = '06.12.2026-fix5';
+    var mod_version = '06.12.2026-fix6';
     var isMSX = !!(window.TVXHost || window.TVXManager);
     var isTizen = navigator.userAgent.toLowerCase().indexOf('tizen') !== -1;
     var isIFrame = window.parent !== window;
