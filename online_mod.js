@@ -1,5 +1,6 @@
 //06.12.2026 - Fix
 //29.12.2026 - CDNVideoHub compatibility fix: HLS playback + required Origin/Referer headers
+//29.12.2026 - fix2: detailed CDNVideoHub errors + fallback request without custom headers
 
 (function () {
     'use strict';
@@ -6190,13 +6191,11 @@
       var host = Utils.fanserialsHost();
       var ref = host + '/';
       var user_agent = Utils.baseUserAgent();
-      // CDNVideoHub now rejects its player API without these headers.
-      // Send them on every platform; native Lampa may accept them on more than Android.
-      var headers = {
+      var headers = Lampa.Platform.is('android') ? {
         'Origin': host,
         'Referer': ref,
         'User-Agent': user_agent
-      };
+      } : {};
       var prox_enc = '';
 
       if (prox) {
@@ -10430,19 +10429,52 @@
 
       function getStream(element, call, error) {
         if (element.stream) return call(element);
-        if (!element.data_id) return error();
+        if (!element.data_id) return error('CDNVideoHub: в ответе плейлиста нет vkId');
         var url = embed + 'video/' + element.data_id;
 
         if (extract && extract.vt) {
           url = Lampa.Utils.addUrlComponent(url, 'vt=' + extract.vt);
         }
 
-        network.clear();
-        network.timeout(10000);
-        network["native"](component.proxyLink(url, prox, prox_enc), function (json) {
-          json = parseJson(json);
+        var attempts = [{
+          name: 'с заголовками',
+          headers: headers
+        }, {
+          name: 'обычный запрос',
+          headers: {}
+        }];
+        var attemptIndex = 0;
+        var reasons = [];
+        var finishWithError = function finishWithError(reason) {
+          reasons.push(reason);
+          tryNext();
+        };
 
-          if (json && json.sources) {
+        var tryNext = function tryNext() {
+          if (attemptIndex >= attempts.length) {
+            var message = 'CDNVideoHub video: ' + reasons.join(' / ');
+            console.warn('OnlineMod:', message);
+            error(message);
+            return;
+          }
+
+          var attempt = attempts[attemptIndex++];
+          network.clear();
+          network.timeout(10000);
+          network["native"](component.proxyLink(url, prox, prox_enc), function (json) {
+            var raw = json;
+            json = parseJson(json);
+
+            if (!json) {
+              finishWithError('ответ не JSON (' + String(raw).replace(/\s+/g, ' ').slice(0, 90) + ')');
+              return;
+            }
+
+            if (json.error || !json.sources) {
+              finishWithError(json.error ? 'API error ' + json.error : 'нет sources, ключи: ' + Object.keys(json).join(', '));
+              return;
+            }
+
             getHlsVariants(json.sources, function (hlsVariants) {
               var file = '',
                   quality = false;
@@ -10460,14 +10492,19 @@
                 element.stream = file;
                 element.qualitys = quality;
                 call(element);
-              } else error();
+              } else error('CDNVideoHub video: sources есть, но потоков не найдено');
             });
-          } else error();
-        }, function (a, c) {
-          error();
-        }, false, {
-          headers: headers
-        });
+          }, function (a, c) {
+            var status = a && a.status ? 'HTTP ' + a.status : 'нет ответа';
+            var statusText = a && a.statusText ? ' ' + a.statusText : '';
+            var body = a && a.responseText ? ' — ' + String(a.responseText).replace(/\s+/g, ' ').slice(0, 100) : '';
+            finishWithError(attempt.name + ': ' + status + statusText + body);
+          }, false, {
+            headers: attempt.headers
+          });
+        };
+
+        tryNext();
       }
       /**
        * Показать файлы
@@ -10537,9 +10574,9 @@
                 item.append('<div class="torrent-item__viewed">' + Lampa.Template.get('icon_star', {}, true) + '</div>');
                 Lampa.Storage.set('online_view', viewed);
               }
-            }, function () {
+            }, function (reason) {
               element.loading = false;
-              Lampa.Noty.show(Lampa.Lang.translate('online_mod_nolink'));
+              Lampa.Noty.show(reason || Lampa.Lang.translate('online_mod_nolink'));
             });
           });
           component.append(item);
@@ -10554,8 +10591,8 @@
                   file: element.stream,
                   quality: element.qualitys
                 });
-              }, function () {
-                Lampa.Noty.show(Lampa.Lang.translate('online_mod_nolink'));
+              }, function (reason) {
+                Lampa.Noty.show(reason || Lampa.Lang.translate('online_mod_nolink'));
               });
             }
           });
@@ -15616,7 +15653,7 @@
       };
     }
 
-    var mod_version = '06.12.2026-fix1';
+    var mod_version = '06.12.2026-fix2';
     var isMSX = !!(window.TVXHost || window.TVXManager);
     var isTizen = navigator.userAgent.toLowerCase().indexOf('tizen') !== -1;
     var isIFrame = window.parent !== window;
