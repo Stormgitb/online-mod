@@ -1,6 +1,7 @@
 //06.12.2026 - Fix
 //29.12.2026 - CDNVideoHub compatibility fix: HLS playback + required Origin/Referer headers
 //29.12.2026 - fix2: detailed CDNVideoHub errors + fallback request without custom headers
+//29.12.2026 - fix3: GitHub Pages postMessage relay for browsers whose Origin is rejected by CDNVideoHub
 
 (function () {
     'use strict';
@@ -1048,7 +1049,6 @@
        * Получить поток
        * @param {*} element
        */
-
 
       function getStream(element, call, error) {
         if (element.stream) return call(element);
@@ -10427,6 +10427,100 @@
        */
 
 
+      // The video endpoint rejects Origin https://lampa.mx with HTTP 403.
+      // GitHub Pages is an allowed Origin, so a tiny hidden iframe there relays
+      // the API response back to Lampa via postMessage. No extra server is needed.
+      var CDN_RELAY_URL = 'https://stormgitb.github.io/online-mod/cdnvideohub-relay.html';
+      var CDN_RELAY_CHANNEL = 'lampa-cdnvideohub-relay';
+      var cdnRelayFrame = null;
+      var cdnRelayReady = false;
+      var cdnRelayQueue = [];
+      var cdnRelayPending = {};
+      var cdnRelaySeq = 0;
+
+      function cdnRelayOnMessage(event) {
+        if (!cdnRelayFrame || event.source !== cdnRelayFrame.contentWindow) return;
+        var data = event.data;
+        if (!data || data.source !== 'cdnvideohub-relay') return;
+
+        if (data.type === 'ready') {
+          cdnRelayReady = true;
+          cdnRelayFlush();
+          return;
+        }
+
+        if (!data.id || !cdnRelayPending[data.id]) return;
+        var pending = cdnRelayPending[data.id];
+        delete cdnRelayPending[data.id];
+        clearTimeout(pending.timer);
+        pending.callback(null, data.status || 0, data.body || '', !!data.ok);
+      }
+
+      function cdnRelayFlush() {
+        if (!cdnRelayReady || !cdnRelayFrame || !cdnRelayFrame.contentWindow) return;
+
+        while (cdnRelayQueue.length) {
+          var job = cdnRelayQueue.shift();
+
+          try {
+            cdnRelayFrame.contentWindow.postMessage({
+              source: CDN_RELAY_CHANNEL,
+              id: job.id,
+              url: job.url
+            }, '*');
+          } catch (e) {
+            var pending = cdnRelayPending[job.id];
+            if (pending) {
+              delete cdnRelayPending[job.id];
+              clearTimeout(pending.timer);
+              pending.callback('iframe: ' + String(e && e.message || e));
+            }
+          }
+        }
+      }
+
+      function cdnRelayRequest(url, callback) {
+        var win = typeof window !== 'undefined' ? window : null;
+        var doc = win && win.document;
+        if (!win || !doc || typeof win.postMessage === 'undefined' || !win.addEventListener) {
+          callback('postMessage недоступен');
+          return;
+        }
+
+        if (!cdnRelayFrame) {
+          cdnRelayFrame = doc.createElement('iframe');
+          cdnRelayFrame.setAttribute('aria-hidden', 'true');
+          cdnRelayFrame.setAttribute('title', 'CDNVideoHub relay');
+          cdnRelayFrame.style.cssText = 'position:absolute;left:-9999px;top:-9999px;width:1px;height:1px;border:0;visibility:hidden;';
+          cdnRelayFrame.onload = function () {
+            cdnRelayReady = true;
+            cdnRelayFlush();
+          };
+          win.addEventListener('message', cdnRelayOnMessage, false);
+          cdnRelayFrame.src = CDN_RELAY_URL;
+          (doc.body || doc.documentElement).appendChild(cdnRelayFrame);
+        }
+
+        var id = 'cdnvideo-' + Date.now() + '-' + (++cdnRelaySeq);
+        var timer = setTimeout(function () {
+          if (cdnRelayPending[id]) {
+            delete cdnRelayPending[id];
+            callback('релей GitHub Pages не ответил за 15 с');
+          }
+        }, 15000);
+        cdnRelayPending[id] = {
+          callback: callback,
+          timer: timer
+        };
+        var job = {
+          id: id,
+          url: url
+        };
+
+        cdnRelayQueue.push(job);
+        if (cdnRelayReady) cdnRelayFlush();
+      }
+
       function getStream(element, call, error) {
         if (element.stream) return call(element);
         if (!element.data_id) return error('CDNVideoHub: в ответе плейлиста нет vkId');
@@ -10445,6 +10539,7 @@
         }];
         var attemptIndex = 0;
         var reasons = [];
+        var relayTried = false;
         var finishWithError = function finishWithError(reason) {
           reasons.push(reason);
           tryNext();
@@ -10452,6 +10547,55 @@
 
         var tryNext = function tryNext() {
           if (attemptIndex >= attempts.length) {
+            if (!relayTried) {
+              relayTried = true;
+              cdnRelayRequest(url, function (relayError, status, body, ok) {
+                if (relayError) {
+                  finishWithError('через GitHub Pages: ' + relayError);
+                  return;
+                }
+
+                if (!ok) {
+                  finishWithError('через GitHub Pages: HTTP ' + status + ' — ' + String(body).replace(/\s+/g, ' ').slice(0, 100));
+                  return;
+                }
+
+                var relayJson = parseJson(body);
+                if (!relayJson) {
+                  finishWithError('через GitHub Pages: ответ не JSON (' + String(body).replace(/\s+/g, ' ').slice(0, 90) + ')');
+                  return;
+                }
+
+                if (relayJson.error || !relayJson.sources) {
+                  finishWithError('через GitHub Pages: ' + (relayJson.error ? 'API error ' + relayJson.error : 'нет sources, ключи: ' + Object.keys(relayJson).join(', ')));
+                  return;
+                }
+
+                getHlsVariants(relayJson.sources, function (hlsVariants) {
+                  var file = '',
+                      quality = false;
+                  var relayItems = extractItems(relayJson.sources, hlsVariants);
+
+                  if (relayItems && relayItems.length) {
+                    file = relayItems[0].file;
+                    quality = {};
+                    relayItems.forEach(function (item) {
+                      quality[item.label] = item.file;
+                    });
+                  }
+
+                  if (file) {
+                    element.stream = file;
+                    element.qualitys = quality;
+                    call(element);
+                  } else {
+                    error('CDNVideoHub video: через GitHub Pages получен sources, но потоков не найдено');
+                  }
+                });
+              });
+              return;
+            }
+
             var message = 'CDNVideoHub video: ' + reasons.join(' / ');
             console.warn('OnlineMod:', message);
             error(message);
@@ -15653,7 +15797,7 @@
       };
     }
 
-    var mod_version = '06.12.2026-fix2';
+    var mod_version = '06.12.2026-fix3';
     var isMSX = !!(window.TVXHost || window.TVXManager);
     var isTizen = navigator.userAgent.toLowerCase().indexOf('tizen') !== -1;
     var isIFrame = window.parent !== window;
