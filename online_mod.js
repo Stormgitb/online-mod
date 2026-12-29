@@ -7,6 +7,7 @@
 //29.12.2026 - fix6: use a fresh network object for cors.red and report HLS proxy failures explicitly
 //29.12.2026 - fix7: request HLS master as plain text (dataType text) to avoid Lampa parsererror
 //29.12.2026 - fix8: enable test sources Lumex, Kinobase, CDNMovies, RedHeadSound and Alloha
+//29.12.2026 - fix9: automatic per-film selection of the balancer with the highest detected quality
 
 (function () {
     'use strict';
@@ -14729,7 +14730,24 @@
         filter.render().find('.filter--sort span').text(Lampa.Lang.translate('online_mod_balanser'));
         files.appendHead(filter.render());
         files.appendFiles(scroll.render());
-        this.search();
+        if (Lampa.Storage.field('online_mod_auto_best') !== false) {
+          this.activity.loader(true);
+          this.autoSelectBest(function (best, score, cached, title) {
+            _this2.activity.loader(true);
+
+            if (best) {
+              var message = 'Автовыбор' + (cached ? ' (кэш)' : '') + ': ' + (title || best) + (score ? ' — потенциал до ' + score + 'p' : '');
+              console.log('OnlineMod auto:', message);
+              if (Lampa.Noty) Lampa.Noty.show(message);
+            } else if (Lampa.Noty) {
+              Lampa.Noty.show('Автовыбор: рабочий источник не найден, используется ' + balanser);
+            }
+
+            _this2.search();
+          });
+        } else {
+          this.search();
+        }
         return this.render();
       };
 
@@ -14737,6 +14755,13 @@
         balanser = balanser_name;
         Lampa.Storage.set('online_mod_balanser', balanser);
         last_bls[object.movie.id] = balanser;
+
+        // A manual choice pins this film; delete the setting/cache button to return to auto mode.
+        try {
+          var manual = Lampa.Storage.get('online_mod_manual_choices', {}) || {};
+          manual[getAutoFilmKey()] = balanser_name;
+          Lampa.Storage.set('online_mod_manual_choices', manual);
+        } catch (e) {}
 
         if (Lampa.Storage.field('online_mod_save_last_balanser') === true) {
           Lampa.Storage.set('online_mod_last_balanser', last_bls);
@@ -15151,6 +15176,367 @@
         } else {
           letgo();
         }
+      };
+
+      // Automatic per-film balancer selection. Each enabled provider is probed
+      // with a lightweight facade: its real search API returns rows, but nothing
+      // is rendered into the current screen. The provider offering the highest
+      // detected quality wins (ties go to the more reliable/simple source).
+      var AUTO_CACHE_TTL = 12 * 60 * 60 * 1000;
+      var AUTO_PROBE_TIMEOUT = 7000;
+      var AUTO_PROFILES = {
+        cdnvideohub: { max: 2160, priority: 100 },
+        filmix: { max: 2160, priority: 95 },
+        fanserials: { max: 2160, priority: 90 },
+        kinopub: { max: 2160, priority: 85 },
+        rezka2: { max: 1080, priority: 80 },
+        kodik: { max: 1080, priority: 78 },
+        lumex: { max: 1080, priority: 70 },
+        kinobase: { max: 1080, priority: 65 },
+        redheadsound: { max: 1080, priority: 60 },
+        cdnmovies: { max: 1080, priority: 55 },
+        alloha: { max: 1080, priority: 50 },
+        anilibria2: { max: 1080, priority: 45 }
+      };
+
+      var getAutoStoredObject = function getAutoStoredObject(name) {
+        var value = Lampa.Storage.get(name, {});
+        if (typeof value === 'string') {
+          try {
+            value = JSON.parse(value);
+          } catch (e) {
+            value = {};
+          }
+        }
+        return value && typeof value === 'object' ? value : {};
+      };
+
+      var getAutoFilmKey = function getAutoFilmKey() {
+        var movie = object.movie || {};
+        if (selected_id) return 'similar_' + selected_id + '_' + (movie.id || '');
+        if (movie.id) return (movie.name ? 'tv_' : 'movie_') + movie.id;
+        return movie.imdb_id || movie.kinopoisk_id || object.search || movie.title || movie.original_title || 'unknown';
+      };
+
+      var autoProviderTitle = function autoProviderTitle(name) {
+        var found = obj_filter_sources.filter(function (s) {
+          return s.name === name;
+        })[0];
+        return found ? found.title : name;
+      };
+
+      var installAutoProbeCapture = function installAutoProbeCapture() {
+        try {
+          if (!Lampa.Template || typeof Lampa.Template.get !== 'function') return;
+          if (Lampa.Template.get.__onlineModProbeCapture) return;
+          var originalGet = Lampa.Template.get;
+          var wrappedGet = function wrappedGet(name, data) {
+            var item = originalGet.apply(this, arguments);
+            if ((name === 'online_mod' || name === 'online_mod_folder') && item && data) {
+              try {
+                item.__onlineModProbeData = data;
+              } catch (e) {}
+            }
+            return item;
+          };
+          wrappedGet.__onlineModProbeCapture = true;
+          Lampa.Template.get = wrappedGet;
+        } catch (e) {}
+      };
+
+      var autoQualityFromRaw = function autoQualityFromRaw(data) {
+        if (!data) return 0;
+        var best = typeof data.quality === 'number' ? data.quality : 0;
+        var text = '';
+        if (data.quality != null && typeof data.quality !== 'number') text += ' ' + data.quality;
+        if (data.label != null) text += ' ' + data.label;
+        if (data.info != null) text += ' ' + data.info;
+        var upper = (' ' + text + ' ').toUpperCase();
+        if (/(^|[^0-9])(2160|4K|UHD)([^0-9]|$)/.test(upper)) return 2160;
+        if (/(^|[^0-9])(1440|2K)([^0-9]|$)/.test(upper)) return Math.max(best, 1440);
+        var re = /(\d{3,4})\s*P/g;
+        var m;
+        while ((m = re.exec(upper))) {
+          var n = parseInt(m[1], 10);
+          if (n >= 144 && n <= 4320 && n > best) best = n;
+        }
+        return best;
+      };
+
+      var autoProbeOne = function autoProbeOne(s, kpId, imdbId, done) {
+        var result = {
+          name: s.name,
+          title: s.title,
+          found: false,
+          items: 0,
+          best: 0,
+          score: 0,
+          priority: 0,
+          error: ''
+        };
+        var facade = Object.create(_this);
+        var finished = false;
+        var timer = null;
+        var quiet = null;
+
+        var complete = function complete() {
+          if (finished) return;
+          finished = true;
+          if (timer) clearTimeout(timer);
+          if (quiet) clearTimeout(quiet);
+          var profile = AUTO_PROFILES[s.name] || {};
+          result.priority = profile.priority || 0;
+          if (result.found) {
+            result.score = result.best || profile.max || 0;
+            // CDNVideoHub reports a generic "360p ~ 1080p" for every voice;
+            // its video API can actually provide up to 2160p for the title.
+            if (s.name === 'cdnvideohub') result.score = Math.max(result.score, 2160);
+          }
+          done(result);
+        };
+
+        facade.append = function (item) {
+          var raw = item && item.__onlineModProbeData;
+          if (!raw && item && typeof item.text === 'function') {
+            try {
+              raw = { info: item.text() };
+            } catch (e) {}
+          }
+          raw = raw || {};
+          result.found = true;
+          result.items++;
+          var q = autoQualityFromRaw(raw);
+          if (q > result.best) result.best = q;
+          if (quiet) clearTimeout(quiet);
+          quiet = setTimeout(complete, 350);
+        };
+        facade.filter = function () {};
+        facade.reset = function () {};
+        facade.loading = function () {};
+        facade.start = function () {};
+        facade.saveChoice = function () {};
+        facade.contextmenu = function () {};
+        facade.closeFilter = function () {};
+        facade.similars = function () {
+          if (!result.found) {
+            result.error = 'ambiguous';
+            complete();
+          }
+        };
+        facade.empty = function (msg) {
+          if (!result.found) {
+            result.error = msg ? String(msg) : 'empty';
+            complete();
+          }
+        };
+        facade.emptyForQuery = function () {
+          if (!result.found) {
+            result.error = 'no results';
+            complete();
+          }
+        };
+
+        var args = [object];
+        if (!s.search) {
+          if (kpId && (s.kp || s.name === 'lumex')) {
+            args.push(+kpId);
+          } else if (imdbId && s.imdb) {
+            args.push(imdbId);
+          } else if (kpId && s.imdb) {
+            args.push(+kpId);
+          } else {
+            result.error = 'no id';
+            complete();
+            return;
+          }
+        } else if (kpId && s.kp) {
+          args.push(+kpId);
+        }
+
+        timer = setTimeout(function () {
+          if (!result.found && !result.error) result.error = 'timeout';
+          complete();
+        }, AUTO_PROBE_TIMEOUT);
+
+        try {
+          var probe = new s.module(facade, object, s.config);
+          probe.search.apply(probe, args);
+        } catch (e) {
+          result.error = String(e && e.message || e);
+          complete();
+        }
+      };
+
+      var autoResolveIds = function autoResolveIds(callback) {
+        var movie = object.movie || {};
+        var kpId = parseInt(movie.kinopoisk_id, 10) || 0;
+        var imdbId = movie.imdb_id || '';
+        var finished = false;
+        var timer = null;
+
+        var finish = function finish() {
+          if (finished) return;
+          finished = true;
+          if (timer) clearTimeout(timer);
+          callback(kpId, imdbId);
+        };
+
+        var kpFromList = function kpFromList(data) {
+          try {
+            var card = data && data[0];
+            if (card) {
+              kpId = parseInt(card.kinopoisk_id || card.kp_id || card.kinopoiskId || card.filmId, 10) || 0;
+              if (kpId) movie.kinopoisk_id = kpId;
+            }
+          } catch (e) {}
+        };
+
+        var resolveByTitle = function resolveByTitle() {
+          var title = movie.title || object.search;
+          if (!title || typeof _this.kp_api_search !== 'function') {
+            finish();
+            return;
+          }
+          try {
+            _this.kp_api_search('api/v2.1/films/search-by-keyword?keyword=' + encodeURIComponent(_this.kpCleanTitle(title + '')), function (data) {
+              kpFromList(data);
+              finish();
+            }, finish);
+          } catch (e) {
+            finish();
+          }
+        };
+
+        var resolveKpByImdb = function resolveKpByImdb() {
+          if (kpId || !imdbId || typeof _this.kp_api_search !== 'function') {
+            finish();
+            return;
+          }
+          try {
+            _this.kp_api_search('api/v2.2/films?imdbId=' + encodeURIComponent(imdbId), function (data) {
+              kpFromList(data);
+              finish();
+            }, finish);
+          } catch (e) {
+            finish();
+          }
+        };
+
+        timer = setTimeout(finish, 6500);
+        if (kpId) {
+          finish();
+          return;
+        }
+        if (imdbId) {
+          resolveKpByImdb();
+          return;
+        }
+
+        if (movie.id && typeof Lampa.TMDB !== 'undefined') {
+          try {
+            var idNetwork = new Lampa.Reguest();
+            var idPath = (movie.name ? 'tv' : 'movie') + '/' + movie.id + '/external_ids?api_key=4ef0d7355d9ffb5151e987764708ce96&language=ru';
+            var idUrl = typeof Lampa.TMDB.api === 'function' ? Lampa.TMDB.api(idPath) : 'https://api.themoviedb.org/3/' + idPath;
+            idNetwork.timeout(5000);
+            idNetwork.silent(idUrl, function (ids) {
+              if (ids && ids.imdb_id) {
+                imdbId = ids.imdb_id;
+                movie.imdb_id = imdbId;
+                resolveKpByImdb();
+              } else {
+                resolveByTitle();
+              }
+            }, resolveByTitle);
+            return;
+          } catch (e) {}
+        }
+        resolveByTitle();
+      };
+
+      this.autoSelectBest = function (callback) {
+        var key = getAutoFilmKey();
+        var manual = getAutoStoredObject('online_mod_manual_choices');
+        if (manual[key] && filter_sources.indexOf(manual[key]) >= 0) {
+          balanser = manual[key];
+          callback(balanser, 0, true, autoProviderTitle(balanser));
+          return;
+        }
+
+        var cache = getAutoStoredObject('online_mod_auto_cache');
+        var hit = cache[key];
+        if (hit && hit.balancer && filter_sources.indexOf(hit.balancer) >= 0 && Date.now() - (hit.ts || 0) < AUTO_CACHE_TTL) {
+          balanser = hit.balancer;
+          callback(balanser, hit.score || 0, true, hit.title || autoProviderTitle(balanser));
+          return;
+        }
+
+        installAutoProbeCapture();
+        autoResolveIds(function (kpId, imdbId) {
+          var results = [];
+          var pending = obj_filter_sources.length;
+          var finalized = false;
+          var overall = null;
+
+          var finalize = function finalize() {
+            if (finalized) return;
+            finalized = true;
+            if (overall) clearTimeout(overall);
+            try {
+              console.log('OnlineMod auto probe:', results);
+            } catch (e) {}
+
+            var found = results.filter(function (r) {
+              return r.found;
+            });
+            found.sort(function (a, b) {
+              if (b.score !== a.score) return b.score - a.score;
+              if (b.priority !== a.priority) return b.priority - a.priority;
+              return b.items - a.items;
+            });
+            var best = found[0];
+
+            if (!best) {
+              callback(null, 0, false, '');
+              return;
+            }
+
+            balanser = best.name;
+            var title = best.title || autoProviderTitle(best.name);
+            if (object.movie && object.movie.id) last_bls[object.movie.id] = balanser;
+            if (Lampa.Storage.field('online_mod_save_last_balanser') === true) {
+              Lampa.Storage.set('online_mod_last_balanser', last_bls);
+            }
+            Lampa.Storage.set('online_mod_balanser', balanser);
+            cache[key] = {
+              balancer: balanser,
+              title: title,
+              score: best.score,
+              ts: Date.now()
+            };
+            var keys = Object.keys(cache);
+            if (keys.length > 60) {
+              keys.sort(function (a, b) {
+                return (cache[a].ts || 0) - (cache[b].ts || 0);
+              });
+              while (keys.length > 60) delete cache[keys.shift()];
+            }
+            Lampa.Storage.set('online_mod_auto_cache', cache);
+            callback(balanser, best.score, false, title);
+          };
+
+          overall = setTimeout(finalize, 9000);
+          if (!pending) {
+            finalize();
+            return;
+          }
+          obj_filter_sources.forEach(function (s) {
+            autoProbeOne(s, kpId, imdbId, function (result) {
+              results.push(result);
+              pending--;
+              if (pending <= 0) finalize();
+            });
+          });
+        });
       };
 
       this.parsePlaylist = function (str) {
@@ -15882,7 +16268,7 @@
       };
     }
 
-    var mod_version = '06.12.2026-fix8';
+    var mod_version = '06.12.2026-fix9';
     var isMSX = !!(window.TVXHost || window.TVXManager);
     var isTizen = navigator.userAgent.toLowerCase().indexOf('tizen') !== -1;
     var isIFrame = window.parent !== window;
@@ -16179,6 +16565,13 @@
           be: 'Ачысціць гісторыю балансараў',
           en: 'Clear history of balancers',
           zh: '清除平衡器的历史记录'
+        },
+        online_mod_auto_best: {
+          ru: 'Автовыбор лучшего балансера',
+          uk: 'Автовибір кращого балансера',
+          be: 'Аўтавыбар лепшага балансара',
+          en: 'Auto-select the best balancer',
+          zh: '自动选择最佳平衡器'
         },
         online_mod_kinobase_mirror: {
           ru: 'Зеркало для Kinobase',
@@ -16629,6 +17022,17 @@
             name: Lampa.Lang.translate('online_mod_save_last_balanser')
           }
         });
+        Lampa.SettingsApi.addParam({
+          component: 'online_mod',
+          param: {
+            name: 'online_mod_auto_best',
+            type: 'trigger',
+            "default": true
+          },
+          field: {
+            name: Lampa.Lang.translate('online_mod_auto_best')
+          }
+        });
         var clear_last_balanser = {};
         Lampa.SettingsApi.addParam({
           component: 'online_mod',
@@ -16648,6 +17052,8 @@
             Lampa.Storage.set('online_balanser', '');
             Lampa.Storage.set('online_mod_last_balanser', {});
             Lampa.Storage.set('online_mod_balanser', '');
+            Lampa.Storage.set('online_mod_auto_cache', {});
+            Lampa.Storage.set('online_mod_manual_choices', {});
             $('.settings-param__status', clear_last_balanser).removeClass('active error wait').addClass('active');
           }
         });
