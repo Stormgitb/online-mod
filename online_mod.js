@@ -5,6 +5,7 @@
 //29.12.2026 - fix4: prefer native HLS playback because the media CDN sends no CORS headers for hls.js
 //29.12.2026 - fix5: load HLS manifests/segments through cors.red when direct master request is blocked
 //29.12.2026 - fix6: use a fresh network object for cors.red and report HLS proxy failures explicitly
+//29.12.2026 - fix7: request HLS master as plain text (dataType text) to avoid Lampa parsererror
 
 (function () {
     'use strict';
@@ -10362,7 +10363,8 @@
               var statusText = a && a.statusText ? ' ' + a.statusText : '';
               fail((directReason ? directReason + ' / ' : '') + 'cors.red: ' + status + statusText);
             }, false, {
-              headers: headers
+              headers: headers,
+              dataType: 'text'
             });
           } catch (e) {
             fail((directReason ? directReason + ' / ' : '') + 'cors.red: ' + String(e && e.message || e));
@@ -10385,7 +10387,8 @@
             var statusText = a && a.statusText ? ' ' + a.statusText : '';
             tryProxy('прямой master: ' + status + statusText);
           }, false, {
-            headers: headers
+            headers: headers,
+            dataType: 'text'
           });
         } catch (e) {
           tryProxy('прямой master: ' + String(e && e.message || e));
@@ -15878,7 +15881,7 @@
       };
     }
 
-    var mod_version = '06.12.2026-fix6';
+    var mod_version = '06.12.2026-fix7';
     var isMSX = !!(window.TVXHost || window.TVXManager);
     var isTizen = navigator.userAgent.toLowerCase().indexOf('tizen') !== -1;
     var isIFrame = window.parent !== window;
