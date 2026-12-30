@@ -11,6 +11,7 @@
 //29.12.2026 - fix10: disable CDNMovies, Kinobase and RedHeadSound (Cloudflare block / redesigned sites)
 //29.12.2026 - fix11: disable Lumex (API timeout) and Alloha (requires private token); release online mode stable-v0.1
 //29.12.2026 - HLS resilience: two cors.red attempts, 20s each, 45s overall timeout
+//30.12.2026 - v0.2: add independent CORSmirror backup to the HLS proxy chain
 
 (function () {
     'use strict';
@@ -10303,9 +10304,21 @@
       }
 
       // The HLS CDN (okcdn.ru / vkuser.net) sends no Access-Control-Allow-Origin,
-      // so hls.js cannot read manifests on lampa.mx. cors.red adds CORS headers,
-      // forwards Range requests and keeps the target path after its own slash.
-      var CDN_HLS_PROXY = 'https://cors.red/';
+      // so hls.js cannot read manifests on lampa.mx. Try independent public proxies:
+      // cors.red first (twice), then CORSmirror as a backup.
+      var CDN_HLS_PROXIES = [{
+        name: 'cors.red',
+        attempts: 2,
+        build: function build(url) {
+          return 'https://cors.red/' + url;
+        }
+      }, {
+        name: 'CORSmirror',
+        attempts: 1,
+        build: function build(url) {
+          return 'https://corsmirror.com/v1?url=' + encodeURIComponent(url);
+        }
+      }];
 
       function getHlsVariants(sources, done) {
         var masterUrl = sources && sources.hlsUrl;
@@ -10331,44 +10344,46 @@
           finish([]);
         };
 
-        var markProxied = function markProxied(list) {
+        var markProxied = function markProxied(list, proxy) {
           list.forEach(function (item) {
-            item.file = CDN_HLS_PROXY + item.file;
+            item.file = proxy.build(item.file);
             item.proxied = true;
           });
           return list;
         };
 
+        var proxyIndex = 0;
         var proxyAttempt = 0;
         var proxyFailures = [];
 
-        var tryProxy = function tryProxy(directReason) {
+        var attemptProxy = function attemptProxy(proxy, directReason) {
           if (finished) return;
           proxyAttempt++;
           var proxyNetwork = new Lampa.Reguest();
-          var prefix = directReason ? directReason + ' / ' : '';
+          var proxyUrl = proxy.build(masterUrl);
 
           var rememberFailure = function rememberFailure(message) {
             if (finished) return;
-            proxyFailures.push('попытка ' + proxyAttempt + ': ' + message);
-            if (proxyAttempt < 2) {
+            proxyFailures.push(proxy.name + ' #' + proxyAttempt + ': ' + message);
+            if (proxyAttempt < proxy.attempts) {
               setTimeout(function () {
-                tryProxy(directReason);
+                attemptProxy(proxy, directReason);
               }, 400);
             } else {
-              fail(prefix + 'cors.red: ' + proxyFailures.join('; '));
+              proxyIndex++;
+              proxyAttempt = 0;
+              tryNextProxy(directReason);
             }
           };
 
           try {
-            var proxyUrl = CDN_HLS_PROXY + masterUrl;
             proxyNetwork.timeout(20000);
             proxyNetwork["native"](proxyUrl, function (response) {
               var text = typeof response === 'string' ? response : '';
               var variants = parseHlsMaster(text, masterUrl);
               if (variants.length) {
                 sources.__hlsError = '';
-                finish(markProxied(variants));
+                finish(markProxied(variants, proxy));
               } else if (text.indexOf('#EXTM3U') === 0) {
                 sources.__hlsError = '';
                 finish([{
@@ -10393,27 +10408,36 @@
           }
         };
 
+        var tryNextProxy = function tryNextProxy(directReason) {
+          if (finished) return;
+          if (proxyIndex >= CDN_HLS_PROXIES.length) {
+            fail((directReason ? directReason + ' / ' : '') + proxyFailures.join('; '));
+            return;
+          }
+          attemptProxy(CDN_HLS_PROXIES[proxyIndex], directReason);
+        };
+
         timer = setTimeout(function () {
-          if (!sources.__hlsError) sources.__hlsError = 'таймаут 45 с';
+          if (!sources.__hlsError) sources.__hlsError = 'таймаут 75 с';
           finish([]);
-        }, 45000);
+        }, 75000);
 
         try {
           var directNetwork = new Lampa.Reguest();
           directNetwork.timeout(6000);
           directNetwork["native"](masterUrl, function (response) {
             var variants = parseHlsMaster(typeof response === 'string' ? response : '', masterUrl);
-            if (variants.length) finish(variants); else tryProxy('');
+            if (variants.length) finish(variants); else tryNextProxy('');
           }, function (a, c) {
             var status = a && a.status ? 'HTTP ' + a.status : 'нет ответа';
             var statusText = a && a.statusText ? ' ' + a.statusText : '';
-            tryProxy('прямой master: ' + status + statusText);
+            tryNextProxy('прямой master: ' + status + statusText);
           }, false, {
             headers: headers,
             dataType: 'text'
           });
         } catch (e) {
-          tryProxy('прямой master: ' + String(e && e.message || e));
+          tryNextProxy('прямой master: ' + String(e && e.message || e));
         }
       }
 
@@ -16282,7 +16306,7 @@
       };
     }
 
-    var mod_version = 'stable-v0.1';
+    var mod_version = 'v0.2';
     var isMSX = !!(window.TVXHost || window.TVXManager);
     var isTizen = navigator.userAgent.toLowerCase().indexOf('tizen') !== -1;
     var isIFrame = window.parent !== window;
@@ -17149,4 +17173,4 @@
 
 })();
 
-// online mode | version: stable-v0.1
+// online mode | version: v0.2
